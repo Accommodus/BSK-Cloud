@@ -1,0 +1,7 @@
+{
+  "name": "Diagnostic workload (scaling / fault-injection experiments)",
+  "kind": "monte_carlo",
+  "num_runs": 64,
+  "seed": 1,
+  "base": {"template": "diagnostic", "work_s": 2.0, "fail_probability": 0.0, "crash_probability": 0.0, "output_kb": 64}
+}

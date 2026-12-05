@@ -1,0 +1,23 @@
+{
+  "name": "Attitude Monte Carlo: inertia, initial rates, wheel speeds",
+  "kind": "monte_carlo",
+  "num_runs": 200,
+  "seed": 2026,
+  "base": {
+    "template": "attitude_rw",
+    "control": {"pointing_mode": "nadir"},
+    "disturbances": {"gravity_gradient": true},
+    "simulation": {"duration_s": 600.0, "step_s": 0.1, "log_interval_s": 2.0, "vizard": false}
+  },
+  "dispersions": [
+    {"path": "spacecraft.inertia_kgm2.0", "distribution": "normal", "std": 0.05, "relative": true},
+    {"path": "spacecraft.inertia_kgm2.1", "distribution": "normal", "std": 0.05, "relative": true},
+    {"path": "spacecraft.inertia_kgm2.2", "distribution": "normal", "std": 0.05, "relative": true},
+    {"path": "initial_attitude.omega_BN_B_deg_s.0", "distribution": "uniform", "low": -1.0, "high": 1.0},
+    {"path": "initial_attitude.omega_BN_B_deg_s.1", "distribution": "uniform", "low": -1.0, "high": 1.0},
+    {"path": "initial_attitude.omega_BN_B_deg_s.2", "distribution": "uniform", "low": -2.0, "high": 2.0},
+    {"path": "reaction_wheels.initial_speeds_rpm.0", "distribution": "normal", "mean": 0.0, "std": 500.0},
+    {"path": "reaction_wheels.initial_speeds_rpm.1", "distribution": "normal", "mean": 0.0, "std": 500.0},
+    {"path": "reaction_wheels.initial_speeds_rpm.2", "distribution": "normal", "mean": 0.0, "std": 500.0}
+  ]
+}

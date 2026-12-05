@@ -1,0 +1,16 @@
+# Optional (stretch goal): run workers on Spot VMs. Add to `patches:` in
+# kustomization.yaml with `target: { kind: Deployment, name: worker }`.
+# Spot VMs get ~30 s of notice; the worker drains on SIGTERM and any job that
+# cannot finish is redelivered to another worker.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: 25
+      nodeSelector:
+        cloud.google.com/gke-spot: "true"
+      tolerations:
+        - { key: cloud.google.com/gke-spot, operator: Equal, value: "true", effect: NoSchedule }

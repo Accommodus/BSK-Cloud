@@ -1,0 +1,13 @@
+{
+  "name": "MRP feedback gain trade (K x P)",
+  "kind": "grid",
+  "base": {
+    "template": "attitude_rw",
+    "control": {"pointing_mode": "inertial"},
+    "simulation": {"duration_s": 600.0, "step_s": 0.1, "log_interval_s": 1.0, "vizard": false}
+  },
+  "parameters": [
+    {"path": "control.K", "values": [1.0, 2.0, 3.5, 5.0, 8.0]},
+    {"path": "control.P", "values": [10.0, 20.0, 30.0, 50.0]}
+  ]
+}

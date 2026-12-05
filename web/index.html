@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BSK-Cloud · Spacecraft Simulation as a Service</title>
+  <link rel="stylesheet" href="style.css">
+  <!-- Plotly is bundled into the API image (vendor/); the CDN is only a fallback for running from a checkout. -->
+  <script src="vendor/plotly.min.js" charset="utf-8"></script>
+  <script>window.Plotly || document.write('<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"><\/script>');</script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#/new"><span class="logo">◎</span> BSK-Cloud</a>
+    <nav>
+      <a href="#/new" data-nav="new">New simulation</a>
+      <a href="#/jobs" data-nav="jobs">Runs</a>
+      <a href="#/sweeps" data-nav="sweeps">Sweeps</a>
+      <a href="#/scenarios" data-nav="scenarios">Saved</a>
+      <a href="#/system" data-nav="system">System</a>
+    </nav>
+    <div class="key">
+      <span id="whoami" class="muted"></span>
+      <button id="keyBtn" class="ghost">API key</button>
+    </div>
+  </header>
+  <main id="view"><p class="muted">Loading…</p></main>
+  <div id="toast" class="toast hidden"></div>
+
+  <dialog id="keyDialog">
+    <form method="dialog">
+      <h3>API key</h3>
+      <p class="muted">Requests are authenticated with an <code>X-API-Key</code> header. The key is stored in this browser only.</p>
+      <input id="keyInput" type="password" placeholder="bsk_…" autocomplete="off" style="width:100%">
+      <menu><button value="cancel" class="ghost">Cancel</button><button id="keySave" value="ok">Save</button></menu>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "template": "orbit",
+  "name": "Sun-synchronous 700 km, J2, 1 day",
+  "orbit": {"sma_km": 7078.0, "ecc": 0.001, "inc_deg": 98.19, "raan_deg": 30.0, "argp_deg": 90.0, "true_anomaly_deg": 0.0},
+  "environment": {"j2": true, "drag": false},
+  "simulation": {"duration_s": 86400.0, "step_s": 10.0, "log_interval_s": 60.0, "vizard": false}
+}

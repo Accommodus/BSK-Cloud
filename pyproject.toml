@@ -1,0 +1,72 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bskcloud"
+version = "0.1.0"
+description = "BSK-Cloud: spacecraft simulation as a service, built on Basilisk"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Cannon Whitney" }]
+dependencies = [
+    "pydantic>=2.6",
+    "pydantic-settings>=2.2",
+    "numpy>=1.26",
+    "protobuf>=4.25",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+# Everything the REST API needs (no Basilisk: the API only validates scenarios).
+api = [
+    "fastapi>=0.110",
+    "uvicorn[standard]>=0.29",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "redis>=5.0",
+    "pika>=1.3",
+    "boto3>=1.34",
+    "google-cloud-storage>=2.16",
+]
+# Workers additionally need Basilisk and the output writers.
+worker = [
+    "bskcloud[api]",
+    "bsk>=2.9",
+    "pyarrow>=15",
+    "pandas>=2.1",
+    "matplotlib>=3.8",
+]
+dev = [
+    "bskcloud[worker]",
+    "pytest>=8",
+    "fakeredis[lua]>=2.23",
+    "locust>=2.24",
+    "grpcio-tools>=1.62",
+]
+
+[project.scripts]
+bskcloud = "bskcloud.client.cli:main"
+bskcloud-api = "bskcloud.api.main:run"
+bskcloud-worker = "bskcloud.worker.main:main"
+bskcloud-reconciler = "bskcloud.reconciler:main"
+bskcloud-admin = "bskcloud.admin:main"
+
+[tool.setuptools.packages.find]
+include = ["bskcloud*"]
+
+[tool.setuptools.package-data]
+bskcloud = ["py.typed", "proto/*.desc"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "basilisk: requires the Basilisk (bsk) package",
+    "integration: requires the docker compose stack (API at BSK_API_URL)",
+]
+addopts = "-ra"
+filterwarnings = [
+    "ignore::DeprecationWarning",
+    "ignore:Using `httpx` with `starlette.testclient`",
+]

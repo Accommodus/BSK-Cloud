@@ -1,0 +1,138 @@
+# Full local copy of the BSK-Cloud stack.
+#
+#   docker compose up -d --build
+#   docker compose up -d --scale worker=4        # more workers
+#   open http://localhost:8000                    # web UI (API key: demo-key)
+#
+# RabbitMQ management UI: http://localhost:15672 (bsk / bsk)
+# S3 (SeaweedFS):         http://localhost:9000  (bskminio / bskminio-secret)
+
+x-bsk-env: &bsk-env
+  BSK_DATABASE_URL: postgresql+psycopg://bsk:bsk@postgres:5432/bskcloud
+  BSK_REDIS_URL: redis://redis:6379/0
+  BSK_AMQP_URL: amqp://bsk:bsk@rabbitmq:5672/%2F
+  BSK_RABBITMQ_MANAGEMENT_URL: http://bsk:bsk@rabbitmq:15672
+  BSK_STORAGE_BACKEND: s3
+  BSK_STORAGE_BUCKET: bsk-cloud
+  BSK_S3_ENDPOINT_URL: http://s3:8333
+  BSK_S3_PUBLIC_ENDPOINT_URL: ${BSK_S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
+  BSK_S3_ACCESS_KEY: bskminio
+  BSK_S3_SECRET_KEY: bskminio-secret
+  BSK_SECRET_KEY: ${BSK_SECRET_KEY:-change-me-in-production}
+  BSK_ADMIN_API_KEY: ${BSK_ADMIN_API_KEY:-admin-key}
+  BSK_DEMO_API_KEY: ${BSK_DEMO_API_KEY:-demo-key}
+  BSK_LOG_JSON: "true"
+  BSK_LOG_LEVEL: ${BSK_LOG_LEVEL:-INFO}
+  BSK_MAX_RUNS_PER_SWEEP: ${BSK_MAX_RUNS_PER_SWEEP:-1000}
+  BSK_MAX_ACTIVE_JOBS_PER_USER: ${BSK_MAX_ACTIVE_JOBS_PER_USER:-5000}
+  BSK_RATE_LIMIT_PER_MINUTE: ${BSK_RATE_LIMIT_PER_MINUTE:-100000}
+  BSK_SUBMIT_RATE_LIMIT_PER_MINUTE: ${BSK_SUBMIT_RATE_LIMIT_PER_MINUTE:-6000}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bsk
+      POSTGRES_PASSWORD: bsk
+      POSTGRES_DB: bskcloud
+    command: ["postgres", "-c", "max_connections=300"]
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bsk -d bskcloud"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    ports: ["6379:6379"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: bsk
+      RABBITMQ_DEFAULT_PASS: bsk
+    ports: ["5672:5672", "15672:15672"]
+    volumes:
+      - ./config/rabbitmq.conf:/etc/rabbitmq/conf.d/20-bskcloud.conf:ro
+      - rabbitdata:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # S3-compatible object store standing in for Google Cloud Storage locally.
+  # (SeaweedFS; any S3 store works, e.g. MinIO: set BSK_S3_ENDPOINT_URL.)
+  s3:
+    image: chrislusf/seaweedfs:latest
+    command: ["server", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json", "-dir=/data",
+              "-volume.max=0", "-master.volumeSizeLimitMB=1024"]
+    ports: ["9000:8333"]
+    volumes:
+      - ./config/seaweedfs-s3.json:/etc/seaweedfs/s3.json:ro
+      - s3data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 40
+
+  api:
+    build: { context: ., dockerfile: docker/Dockerfile, target: api }
+    image: bsk-cloud-api:latest
+    environment:
+      <<: *bsk-env
+      API_WORKERS: ${API_WORKERS:-2}
+    ports: ["8000:8000"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      s3: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., dockerfile: docker/Dockerfile, target: worker }
+    image: bsk-cloud-worker:latest
+    environment:
+      <<: *bsk-env
+      BSK_JOB_TIMEOUT_S: ${BSK_JOB_TIMEOUT_S:-3600}
+      BSK_RENDER_PLOTS: ${BSK_RENDER_PLOTS:-true}
+    # One simulation per worker, like a GKE pod requesting 1 vCPU.
+    cpus: ${WORKER_CPUS:-1.0}
+    mem_limit: 1536m
+    stop_grace_period: 2m
+    deploy:
+      replicas: ${WORKERS:-2}
+    depends_on:
+      api: { condition: service_started }
+    restart: unless-stopped
+
+  reconciler:
+    image: bsk-cloud-api:latest
+    command: ["bskcloud-reconciler"]
+    environment:
+      <<: *bsk-env
+      BSK_RECONCILE_INTERVAL_S: "15"
+    # Same image as the API, but no HTTP server: the image's HEALTHCHECK does not apply.
+    healthcheck:
+      disable: true
+    depends_on:
+      api: { condition: service_started }
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
+  s3data:

@@ -1,0 +1,55 @@
+# KEDA scales the worker Deployment on RabbitMQ queue depth.
+# Install KEDA first:  helm install keda kedacore/keda -n keda --create-namespace
+# The `keda-rabbitmq` Secret (key `host`: RabbitMQ management API URL with
+# credentials) is created by deploy/gke/deploy.sh or the local overlay.
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: keda-rabbitmq
+spec:
+  secretTargetRef:
+    - { parameter: host, name: keda-rabbitmq, key: host }
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  scaleTargetRef:
+    name: worker
+  minReplicaCount: 0
+  maxReplicaCount: 16
+  pollingInterval: 5
+  cooldownPeriod: 90
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - { type: Pods, value: 8, periodSeconds: 15 }
+        scaleDown:
+          stabilizationWindowSeconds: 60
+          policies:
+            - { type: Percent, value: 50, periodSeconds: 30 }
+  triggers:
+    # Desired workers = ready + unacknowledged (in-flight) messages, so a
+    # worker that is busy with a long simulation is never scaled away.
+    # (The http protocol counts unacked messages; amqp would count ready only.)
+    - type: rabbitmq
+      metadata:
+        protocol: http
+        queueName: sim.jobs
+        mode: QueueLength
+        value: "1"
+        activationValue: "0"
+      authenticationRef: { name: keda-rabbitmq }
+    # Keep a worker around for pending sweep aggregation jobs.
+    - type: rabbitmq
+      metadata:
+        protocol: http
+        queueName: sim.aggregate
+        mode: QueueLength
+        value: "1"
+        activationValue: "0"
+      authenticationRef: { name: keda-rabbitmq }

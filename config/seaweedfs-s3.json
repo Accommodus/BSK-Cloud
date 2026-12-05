@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "bsk",
+      "credentials": [{ "accessKey": "bskminio", "secretKey": "bskminio-secret" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

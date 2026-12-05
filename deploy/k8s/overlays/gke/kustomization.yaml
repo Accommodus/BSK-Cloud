@@ -1,0 +1,22 @@
+# GKE overlay: Cloud SQL (via the Cloud SQL Auth Proxy sidecar), Google Cloud
+# Storage, Workload Identity, Artifact Registry images and a public load balancer.
+#
+# Placeholders like ${PROJECT_ID} are filled by deploy/gke/deploy.sh:
+#   kubectl kustomize deploy/k8s/overlays/gke | envsubst '...' | kubectl apply -f -
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - api-loadbalancer.yaml
+patches:
+  - path: config-patch.yaml
+  - path: serviceaccount-patch.yaml
+  - path: cloudsql-proxy-patch.yaml
+    target: { kind: Deployment, name: "api|worker|reconciler" }
+images:
+  - name: bsk-cloud-api
+    newName: ${REGION}-docker.pkg.dev/${PROJECT_ID}/bsk-cloud/api
+    newTag: ${IMAGE_TAG}
+  - name: bsk-cloud-worker
+    newName: ${REGION}-docker.pkg.dev/${PROJECT_ID}/bsk-cloud/worker
+    newTag: ${IMAGE_TAG}

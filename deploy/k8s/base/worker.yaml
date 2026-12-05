@@ -1,0 +1,35 @@
+# Basilisk is effectively single-threaded: one worker pod = one simulation =
+# 1 vCPU, so an e2-standard-4 node runs about four simulations at once.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: worker
+spec:
+  replicas: 1  # KEDA owns the replica count (see keda.yaml)
+  selector:
+    matchLabels: { app: worker }
+  template:
+    metadata:
+      labels: { app: worker }
+    spec:
+      serviceAccountName: bsk-cloud
+      # SIGTERM drains: the worker stops taking jobs and finishes the current
+      # one. If the grace period runs out the job is redelivered elsewhere.
+      terminationGracePeriodSeconds: 600
+      containers:
+        - name: worker
+          image: bsk-cloud-worker
+          envFrom:
+            - configMapRef: { name: bsk-config }
+            - secretRef: { name: bsk-secrets }
+          env:
+            - name: BSK_WORKER_ID
+              valueFrom: { fieldRef: { fieldPath: metadata.name } }
+          resources:
+            requests: { cpu: "1", memory: 1Gi }
+            limits: { cpu: "1", memory: 1536Mi }
+          volumeMounts:
+            - { name: scratch, mountPath: /tmp }
+      volumes:
+        - name: scratch
+          emptyDir: { sizeLimit: 2Gi }

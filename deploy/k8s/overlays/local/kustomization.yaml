@@ -1,0 +1,19 @@
+# Local cluster overlay (kind / minikube / k3d): in-cluster PostgreSQL and an S3 store (SeaweedFS)
+# instead of Cloud SQL and GCS. Images are the ones built by docker compose:
+#   kind load docker-image bsk-cloud-api:latest bsk-cloud-worker:latest
+#   kubectl apply -f secret.yaml && kubectl apply -k deploy/k8s/overlays/local
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+  - postgres.yaml
+  - s3.yaml
+  - secret.yaml
+  - keda-secret.yaml
+patches:
+  - path: config-patch.yaml
+  - target: { kind: Deployment, name: "api|worker|reconciler" }
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent

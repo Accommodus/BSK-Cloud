@@ -1,0 +1,17 @@
+{
+  "name": "Drag decay Monte Carlo: ballistic coefficient and density",
+  "kind": "monte_carlo",
+  "num_runs": 100,
+  "seed": 7,
+  "base": {
+    "template": "orbit",
+    "orbit": {"sma_km": 6628.0, "ecc": 0.0005, "inc_deg": 51.6},
+    "environment": {"j2": true, "drag": true},
+    "simulation": {"duration_s": 86400.0, "step_s": 10.0, "log_interval_s": 60.0, "vizard": false}
+  },
+  "dispersions": [
+    {"path": "spacecraft.mass_kg", "distribution": "uniform", "low": 3.0, "high": 5.0},
+    {"path": "spacecraft.drag_coeff", "distribution": "normal", "std": 0.1, "relative": true},
+    {"path": "spacecraft.drag_area_m2", "distribution": "uniform", "low": 0.01, "high": 0.06}
+  ]
+}

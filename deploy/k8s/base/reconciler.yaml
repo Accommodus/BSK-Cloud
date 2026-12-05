@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: reconciler
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: reconciler }
+  template:
+    metadata:
+      labels: { app: reconciler }
+    spec:
+      serviceAccountName: bsk-cloud
+      containers:
+        - name: reconciler
+          image: bsk-cloud-api
+          command: ["bskcloud-reconciler"]
+          envFrom:
+            - configMapRef: { name: bsk-config }
+            - secretRef: { name: bsk-secrets }
+          resources:
+            requests: { cpu: 50m, memory: 128Mi }
+            limits: { memory: 256Mi }

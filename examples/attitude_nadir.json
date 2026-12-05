@@ -1,0 +1,7 @@
+{
+  "template": "attitude_rw",
+  "name": "Nadir pointing with three reaction wheels",
+  "control": {"pointing_mode": "nadir", "K": 3.5, "P": 30.0},
+  "disturbances": {"gravity_gradient": true},
+  "simulation": {"duration_s": 900.0, "step_s": 0.1, "log_interval_s": 1.0, "vizard": true}
+}

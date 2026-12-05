@@ -1,0 +1,28 @@
+# Native sidecar (restartPolicy: Always init container, GKE >= 1.29): the proxy
+# starts before the app and authenticates to Cloud SQL with Workload Identity.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: not-used
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: cloud-sql-proxy
+          image: gcr.io/cloud-sql-connectors/cloud-sql-proxy:2.14.1
+          restartPolicy: Always
+          args:
+            - --port=5432
+            - --structured-logs
+            - --health-check
+            - --http-address=0.0.0.0
+            - ${PROJECT_ID}:${REGION}:${SQL_INSTANCE}
+          startupProbe:
+            httpGet: { path: /startup, port: 9090 }
+            periodSeconds: 1
+            failureThreshold: 60
+          securityContext:
+            runAsNonRoot: true
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 128Mi }

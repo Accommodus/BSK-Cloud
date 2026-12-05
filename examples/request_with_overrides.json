@@ -1,0 +1,6 @@
+{
+  "scenario": {"template": "attitude_rw", "control": {"pointing_mode": "velocity"}},
+  "overrides": {"control.K": 5.0, "simulation.duration_s": 300},
+  "seed": 42,
+  "name": "velocity pointing, stiffer gains"
+}

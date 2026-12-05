@@ -1,0 +1,9 @@
+{
+  "template": "attitude_rw",
+  "name": "Inertial hold, 4-wheel pyramid, noisy navigation",
+  "reaction_wheels": {"model": "Honeywell_HR16", "configuration": "pyramid4", "max_momentum_Nms": 50.0, "initial_speeds_rpm": [100.0, 200.0, 300.0, 0.0]},
+  "control": {"pointing_mode": "inertial", "target_sigma_RN": [0.0, 0.0, 0.0], "K": 3.5, "P": 30.0, "Ki": 0.0005},
+  "navigation": {"att_noise_deg": 0.01, "rate_noise_deg_s": 0.001},
+  "disturbances": {"torque_Nm": [0.0005, -0.0003, 0.0002]},
+  "simulation": {"duration_s": 1200.0, "step_s": 0.1, "log_interval_s": 1.0, "vizard": false}
+}

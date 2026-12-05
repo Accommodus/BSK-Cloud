@@ -1,0 +1,32 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: bsk-config
+data:
+  BSK_REDIS_URL: redis://redis:6379/0
+  BSK_STORAGE_BACKEND: s3
+  BSK_STORAGE_BUCKET: bsk-cloud
+  BSK_LOG_JSON: "true"
+  BSK_LOG_LEVEL: INFO
+  BSK_MAX_RUNS_PER_SWEEP: "1000"
+  BSK_MAX_ACTIVE_JOBS_PER_USER: "5000"
+  BSK_MAX_DURATION_S: "86400"
+  BSK_JOB_TIMEOUT_S: "3600"
+  BSK_RENDER_PLOTS: "true"
+  BSK_ALLOW_DIAGNOSTIC_TEMPLATE: "true"
+  BSK_RECONCILE_INTERVAL_S: "30"
+---
+# rabbitmq.conf: the consumer timeout must exceed BSK_JOB_TIMEOUT_S because
+# workers acknowledge a job only after it finished and was committed.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rabbitmq-config
+data:
+  rabbitmq.conf: |
+    consumer_timeout = 7200000
+    vm_memory_high_watermark.relative = 0.6
+    disk_free_limit.absolute = 1GB
+    loopback_users = none
+  enabled_plugins: |
+    [rabbitmq_management,rabbitmq_prometheus].

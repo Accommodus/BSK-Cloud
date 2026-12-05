@@ -1,0 +1,13 @@
+{
+  "name": "J2 nodal regression vs inclination",
+  "kind": "grid",
+  "base": {
+    "template": "orbit",
+    "orbit": {"sma_km": 7078.0, "ecc": 0.001},
+    "environment": {"j2": true},
+    "simulation": {"duration_s": 17000.0, "step_s": 10.0, "log_interval_s": 60.0, "vizard": false}
+  },
+  "parameters": [
+    {"path": "orbit.inc_deg", "start": 0.0, "stop": 180.0, "num": 19}
+  ]
+}

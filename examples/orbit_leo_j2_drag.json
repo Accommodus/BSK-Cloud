@@ -1,0 +1,8 @@
+{
+  "template": "orbit",
+  "name": "400 km LEO, J2 + drag, 3 orbits",
+  "orbit": {"sma_km": 6778.0, "ecc": 0.0005, "inc_deg": 51.6, "raan_deg": 0.0, "argp_deg": 0.0, "true_anomaly_deg": 0.0},
+  "spacecraft": {"mass_kg": 4.0, "inertia_kgm2": [0.02, 0.03, 0.04], "drag_area_m2": 0.03, "drag_coeff": 2.2},
+  "environment": {"j2": true, "drag": true},
+  "simulation": {"duration_s": 16800.0, "step_s": 10.0, "log_interval_s": 10.0, "vizard": true}
+}

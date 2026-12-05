@@ -1,0 +1,20 @@
+
+š
+simjob.protobskcloud.v1google/protobuf/struct.proto"à
+SimJob
+job_id (	RjobId
+sweep_id (	RsweepId
+	run_index (RrunIndex
+template (	Rtemplate/
+params (2.google.protobuf.StructRparams
+seed (Rseed#
+output_prefix (	RoutputPrefix&
+submitted_at_ms (RsubmittedAtMs
+user_id	 (	RuserId%
+schema_version
+ (RschemaVersion
+trace_id (	RtraceId"t
+AggregateJob
+sweep_id (	RsweepId&
+requested_at_ms (RrequestedAtMs!
+requested_by (	RrequestedBybproto3

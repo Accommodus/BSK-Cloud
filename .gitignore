@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.venv/
+venv/
+
+# Fetched by `make vendor` (the API image bundles it at build time)
+web/vendor/
+
+# Local data, downloads and experiment output
+data/
+results/
+experiments/results/
+
+# Secrets and per-deployment settings
+.env
+deploy/gke/env
+deploy/gke/.db-password
+deploy/k8s/base/secret.yaml
+*.pem
+*.key
