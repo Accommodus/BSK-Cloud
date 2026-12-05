@@ -52,7 +52,7 @@ Now the demo.
 
 *[Switch to terminal: `docker compose ps`]* Here's the stack running with four workers.
 
-*[Web UI]* I'll submit a nadir-pointing attitude run. Within seconds it moves from queued to done, giving us pointing error, wheel speeds, and download links for telemetry and Vizard.
+*[Web UI]* I'll submit the default inertial-pointing reaction-wheel attitude run. Within seconds it moves from queued to done, giving us pointing error, wheel speeds, and download links for telemetry and Vizard.
 
 *[Terminal: `bskcloud sweep examples/sweep_mc_attitude.json --runs 200`]* Next, a 200-run Monte Carlo sweep randomizing inertia, initial rates, and wheel speeds. *[RabbitMQ tab]* The queue spikes to 200 and four workers drain it. *[Sweep page]* Progress updates live until the summary statistics appear.
 
