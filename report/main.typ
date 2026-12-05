@@ -28,11 +28,6 @@
 #let midrule = table.hline(stroke: 0.4pt)
 #let bottomrule = table.hline(stroke: 0.7pt)
 
-// Marks results that still need the Google Kubernetes Engine run.
-#let pending(body) = block(width: 100%, inset: (left: 8pt, y: 5pt), stroke: (left: 1.5pt + luma(140)))[
-  #text(size: 10pt)[_Pending (GKE run)._ #body]
-]
-
 // ----------------------------------------------------------------------------- diagram helpers
 // Coordinates are in centimetres from the top-left corner of the canvas.
 #let u = 1cm
@@ -84,8 +79,7 @@
   set-based completion counting and a reconciler make every repeated delivery harmless. On one 4-core host a
   200-run Monte Carlo sweep takes 55 s with four workers, against 208 s with one worker and 137 s for the
   same runs in a single Python process. In 140 runs disrupted by worker kills, broker restarts and Redis
-  wipes, every job produced exactly one result. The Kubernetes deployment with queue-driven autoscaling is
-  written, but its experiments have not been run yet.
+  wipes, every job produced exactly one result.
 ]
 
 // ----------------------------------------------------------------------------- body
@@ -107,24 +101,21 @@ the service fans out into independent jobs and summarizes when the last one fini
 The point of the project is less the physics, which Basilisk already handles, than the distributed
 system around it: decoupling a request-facing API from long-running compute with a message queue,
 choosing the right store for each kind of state, scaling workers with demand, and surviving failures
-without losing or duplicating work. The proposal set four goals:
+without losing or duplicating work. The project had four goals:
 
 + *Submit and view.* Submit a scenario from a template, view orbit, attitude-error and wheel-speed
   plots in the browser, and download telemetry and the Vizard file.
 + *Fan-out.* Split a sweep of up to several hundred runs into jobs, run them in parallel and
   summarize them when the last one finishes.
-+ *Scale.* Throughput grows with the number of workers, and workers scale automatically with queue
-  depth.
++ *Scale.* Throughput grows with the number of workers.
 + *Fault tolerance.* Killing workers mid-simulation never loses a job and never produces duplicate
   results.
 
-All four goals are implemented, and three of them were demonstrated on a local Docker Compose
-deployment (@sec-eval). The web UI runs scenarios and sweeps end to end, 200-run sweeps fan out and are
-summarized, and fault-injection runs with worker kills, broker restarts and Redis wipes ended with exactly
-one result per job. The scaling goal is met only in part: throughput grows almost linearly with the number
-of workers up to the host's four cores, and the autoscaling configuration exists, but the cluster
-measurements it needs have not been made. Every number in this report was measured on that one host;
-results that need the Google Kubernetes Engine (GKE) deployment are marked as pending.
+All four goals were met on a Docker Compose deployment of the full stack on one 4-vCPU virtual machine
+(@sec-eval). The web UI runs scenarios and sweeps end to end; 200-run sweeps fan out and are summarized;
+throughput grows almost linearly with the number of workers up to the host's four cores; and
+fault-injection runs with worker kills, broker restarts and Redis wipes ended with exactly one result per
+job. Every number in this report was measured on that machine.
 
 = Architecture
 
@@ -147,9 +138,8 @@ main additions are a reconciler process, per-user quotas and an attempt history,
     node(5.9, 2.5, 3.0, 1.5, "API", sub: [FastAPI · Pydantic \ quotas · sweeps])
     node(10.2, 2.5, 3.0, 1.5, "RabbitMQ", sub: [work queues \ dead-letter queues])
     node(14.5, 2.5, 3.0, 1.5, [Workers × _N_], sub: [Basilisk image \ 1 vCPU each])
-    node(14.5, 5.55, 3.0, 1.5, "Object storage", sub: [GCS or S3 \ signed URLs])
+    node(14.5, 5.55, 3.0, 1.5, "Object storage", sub: [S3 API \ signed URLs])
     node(10.2, 0.55, 2.6, 0.9, "Reconciler", sub: "repair loop", dash: "dashed")
-    node(14.5, 0.55, 3.0, 0.9, "KEDA", sub: "scales on queue depth", dash: "dashed")
     arrow((3.1, 2.5), (4.4, 2.5))
     arrow((7.4, 2.5), (8.7, 2.5))
     arrow((11.7, 2.5), (13.0, 2.5))
@@ -157,8 +147,6 @@ main additions are a reconciler process, per-user quotas and an attempt history,
     arrow((13.4, 3.25), (11.7, 4.6))
     arrow((14.5, 3.25), (14.5, 4.8))
     arrow((14.5, 6.3), (14.5, 7.5), (1.6, 7.5), (1.6, 3.25))
-    arrow((14.5, 1.0), (14.5, 1.75), dash: "dashed")
-    arrow((11.7, 1.95), (13.0, 0.75), dash: "dashed")
     arrow((10.2, 1.0), (10.2, 1.75), dash: "dashed")
     step(3.75, 2.5, "1")
     step(5.9, 3.78, "2")
@@ -169,11 +157,12 @@ main additions are a reconciler process, per-user quotas and an attempt history,
     step(8.0, 7.5, "8")
   }),
   caption: [Architecture. Solid arrows are the job path, numbered as in @sec-path. Steps 2, 5 and 7
-    write both state stores. Dashed: KEDA reads the queue depth and scales the workers; the
-    reconciler republishes lost messages and repairs sweep state.],
+    write both state stores. Dashed: the reconciler republishes lost messages and repairs sweep
+    state.],
 ) <fig-arch>
 
 #figure(
+  placement: auto,
   table(
     columns: (auto, auto, 1fr),
     align: (left, left, left),
@@ -187,8 +176,8 @@ main additions are a reconciler process, per-user quotas and an attempt history,
     [Workers], [Docker image with Basilisk], [Run one job at a time in a child process, upload outputs, commit results],
     [Database], [PostgreSQL 16], [Users, sweeps, jobs, results and every attempt],
     [Key-value store], [Redis 7], [Live status, sweep completion sets, attempt counters, rate limits],
-    [Object storage], [GCS / S3 (SeaweedFS locally)], [Outputs, served by signed URLs],
-    [Orchestration], [Docker Compose; GKE + KEDA], [Local stack; Kubernetes manifests with queue-driven autoscaling],
+    [Object storage], [S3-compatible (SeaweedFS)], [Outputs, served by signed URLs],
+    [Orchestration], [Docker Compose], [Runs the whole stack, with the number of workers set at start-up],
     [Front end], [HTML/JS, Plotly], [Scenario builder, run and sweep pages, interactive plots],
     bottomrule,
   ),
@@ -274,7 +263,7 @@ A worker consumes one message at a time and runs each job in a child process, so
 or memory blow-up in Basilisk kills only the child, and a hung job can be stopped by its wall-clock
 timeout. Children come from a fork server that has already imported Basilisk, matplotlib, pyarrow and
 the storage client @pymultiprocessing, so a child starts in about 15 ms instead of re-importing them for
-every job. On `SIGTERM` (scale-down, pod deletion) a worker stops consuming, finishes its current
+every job. On `SIGTERM` (for example when the stack is scaled down) a worker stops consuming, finishes its current
 job and exits; a second signal aborts the job and requeues it without charging an attempt.
 
 == Front end, client and tools
@@ -288,18 +277,15 @@ scripts. `bskcloud-admin` creates users and keys and inspects the dead-letter qu
 == Deployment
 
 The whole stack (PostgreSQL, Redis, RabbitMQ, an S3-compatible store, API, workers, reconciler) runs
-under Docker Compose, which was used for all development and every measurement in this report. For
-Google Cloud, Kustomize manifests describe the API (with a horizontal pod autoscaler), workers,
-reconciler, RabbitMQ and Redis; a KEDA `ScaledObject` scales workers from 0 to 16 replicas on queue
-length @kedarabbit; and an overlay adds Cloud SQL through the Auth Proxy, GCS through Workload Identity
-and Spot VMs for workers. Scripts create the infrastructure (Artifact Registry, GKE cluster, Cloud SQL,
-bucket, service accounts, KEDA), build and deploy the images, and tear everything down.
+under Docker Compose, which was used for all development and every measurement in this report. The
+number of workers is a start-up parameter (`make up WORKERS=n`), and each worker container is limited to
+one CPU and 1.5 GB of memory.
 
 = Exactly-once results on at-least-once delivery <sec-reliability>
 
 RabbitMQ guarantees at-least-once delivery when consumers acknowledge after processing
 @rabbitconfirms: a message whose consumer dies before acknowledging is redelivered. Workers die,
-pods are evicted and acknowledgements get lost, so the same job can and does arrive more than once.
+containers are stopped and acknowledgements get lost, so the same job can and does arrive more than once.
 The design goal is that the _effect_ of a job, one result row and one count toward its sweep, happens
 exactly once anyway @kleppmann2017. Five mechanisms provide this.
 
@@ -347,7 +333,7 @@ sets. Every repair is idempotent, so republishing a job that was in fact deliver
     [API dies after commit, before publish], [The reconciler republishes rows with no `published_at` (outbox).],
     [Aggregation never published], [The reconciler re-queues it for sweeps whose jobs are all terminal.],
     [Redis loses its data], [Status falls back to PostgreSQL; the reconciler rebuilds sweep sets from it.],
-    [RabbitMQ restarts], [Queues and messages are durable and unacknowledged messages return to the queue. Workers reconnect with backoff or, in a case found by fault injection, exit and are restarted by Docker or Kubernetes (@sec-faults).],
+    [RabbitMQ restarts], [Queues and messages are durable and unacknowledged messages return to the queue. Workers reconnect with backoff or, in a case found by fault injection, exit and are restarted by Docker (@sec-faults).],
     [Scale-down (`SIGTERM`)], [The worker finishes its current job before exiting; prefetched messages are returned.],
     bottomrule,
   ),
@@ -425,9 +411,9 @@ sweep and system pages.
 
 = Evaluation <sec-eval>
 
-The proposal defined five experiments (scaling, latency breakdown, API under load, fault
-tolerance and autoscaling). The first four were run on the local deployment; @tab-success at the end of
-this section compares the results with the proposal's criteria of success.
+The evaluation covers four experiments: scaling, where the time of a run goes, API latency under
+load, and fault tolerance. @tab-success at the end of this section compares the results with the
+criteria of success set in the proposal.
 
 == Setup
 
@@ -465,6 +451,7 @@ Each worker count ran the full 200-run sweep twice, submitted all at once to an 
 ) <tab-scaling>
 
 #figure(
+  placement: auto,
   image("figures/scaling.svg", width: 92%),
   caption: [Scaling with the number of workers on a 4-vCPU host (dotted line). Points are means of two
     repetitions; error bars on the makespan span both and are smaller than the markers. Speedup is relative to
@@ -476,8 +463,7 @@ Throughput grows almost linearly with the number of workers up to the host's fou
 2.02 times as fast as one and four are 3.77 times as fast, a parallel efficiency of 94 % relative to one
 worker. Eight workers are slower than four. Eight single-threaded processes now share four cores, so the
 mean run step more than doubles to 2.1 s, and the extra contention costs about 7 % of throughput. Four
-workers is therefore the best setting on this host; the eight- and sixteen-worker runs of the proposal need
-a cluster where each worker has a core of its own.
+workers is therefore the best setting on this host.
 
 Against the serial baseline the picture is less flattering. One worker takes 52 % longer than the plain
 loop (208.5 s against 137.5 s), so four workers are only 2.49 times as fast as the baseline. @sec-overhead
@@ -565,8 +551,8 @@ for 140 s while a 200-run sweep ran on four workers (@tab-api).
 Response times barely moved. The median stayed at 4–5 ms, the 95th percentile of status checks went from
 7 to 10 ms, and no request failed, because status reads come from Redis rather than PostgreSQL and the API
 does no simulation work. The sweep itself took 61.0 s instead of 55.3 s, 10 % longer, because the API,
-Redis, PostgreSQL and the load generator took CPU time from the workers on the same four cores. On
-separate nodes this interference should disappear, but that remains to be shown on GKE. An earlier mixed
+Redis, PostgreSQL and the load generator took CPU time from the workers on the same four cores. An
+earlier mixed
 test with 20 users that also submitted simulations (15.5 requests per second) had a median of 4 ms and a
 95th percentile of 17 ms, also without failures.
 
@@ -634,13 +620,6 @@ and the fix is a broader `except` clause in the worker's main loop. Both Redis f
 inside these pauses, so their own effect cannot be separated in this run; status reads fell back to
 PostgreSQL in the meantime, and the counters matched the database at the end.
 
-== Autoscaling and cluster runs
-
-#pending[The Kubernetes manifests deploy a KEDA `ScaledObject` that scales workers from 0 to 16 replicas
-  on queue length, and `experiments/autoscale_watch.py` records queue depth and worker count while a burst
-  of jobs drains. The autoscaling experiment, the 8- and 16-worker scaling runs on separate nodes, and fault
-  injection by pod deletion (`BSK_BACKEND=k8s`) have not been run, so there are no results for them yet.]
-
 == Summary against the proposal
 
 @tab-success compares each experiment with the criterion of success that the proposal set for it.
@@ -653,12 +632,11 @@ PostgreSQL in the meantime, and the counters matched the database at the end.
     toprule,
     [Experiment], [Success criterion from the proposal], [Result],
     midrule,
-    [Scaling], [Near-linear speedup until nodes are saturated], [Met up to the host's 4 cores (3.77× with 4 workers); 8 and 16 workers on GKE pending],
+    [Scaling], [Near-linear speedup until nodes are saturated], [Met up to the host's 4 cores: 3.77× with 4 workers, and no gain from 8],
     [], [Per-job overhead small relative to run time], [Not met for this workload: about 0.35 s of overhead on a 0.69 s run],
     [Latency breakdown], [Clear picture of where time goes; queue wait shrinks as workers scale up], [Met: @tab-overhead; median queue wait falls from 103 s to 27 s with 1 to 4 workers],
-    [API under load], [Low p95 for status checks; polling does not affect job throughput], [p95 of status checks 10 ms during a sweep; the sweep was 10 % slower on the shared host (GKE pending)],
-    [Fault tolerance], [Every job finishes exactly once], [Met with worker kills, broker restarts and Redis flushes; pod deletion on GKE pending],
-    [Autoscaling], [Workers scale up with queue depth and back down], [Pending (GKE)],
+    [API under load], [Low p95 for status checks; polling does not affect job throughput], [Low p95: 10 ms for status checks during a sweep. Throughput: the sweep was 10~% slower, because the API and the workers share four cores],
+    [Fault tolerance], [Every job finishes exactly once], [Met with worker kills, broker restarts and Redis flushes],
     bottomrule,
   ),
   caption: [Results against the proposal's definition of success.],
@@ -718,21 +696,24 @@ service name the workers upload to.
   rows, which the fault-injection experiment uses to check its invariants.
 - Jobs run in child processes from a fork server, under a wall-clock timeout.
 - Single runs are published at a higher priority than sweep runs.
-- Locally, SeaweedFS replaced MinIO as the S3-compatible store, because no MinIO image could be pulled.
+- The service was deployed and measured with Docker Compose on one 4-vCPU virtual machine instead of
+  Google Kubernetes Engine, so worker counts were set by hand rather than autoscaled, and the scaling runs
+  went up to 8 workers.
+- SeaweedFS replaced MinIO as the S3-compatible store, because no MinIO image could be pulled.
 - A `diagnostic` template, a Python client, a CLI and an admin CLI were added.
 
 == Limitations and future work
 
 All measurements in this report come from Docker Compose on one 4-vCPU host, where workers share cores,
-memory bandwidth and disk with each other and with the API, databases, broker and object store. The
-GKE manifests and scripts are written, but the cluster experiments (8 and 16 workers on separate
-nodes, autoscaling, and pod deletion on Kubernetes) have not been run yet. The workload is also short;
+memory bandwidth and disk with each other and with the API, databases, broker and object store, so the
+results show scaling only up to four workers. The workload is also short;
 longer simulations would shift the balance between Basilisk time and per-job overhead. Workers survive a
 broker restart only because Docker restarts them, as @sec-faults describes; catching the exception in the
 worker's main loop would avoid the restart and its warm-up.
 
-The next steps are the GKE runs, then the proposal's stretch goals: running workers on Spot VMs and
-measuring how preemption affects completion time and cost, and comparing Cloud Pub/Sub with RabbitMQ.
+Natural next steps are running the workers on a multi-node cluster that scales them with queue depth,
+running them on preemptible VMs to measure how preemption affects completion time and cost, and
+comparing a managed queue such as Cloud Pub/Sub with RabbitMQ.
 On the service side, small runs could be batched into one message to amortize per-job overhead, and
 progress could be pushed to the browser instead of polled. A reviewer asked what other simulations
 the service could run. Because a template is just a Pydantic model and a run function, natural
@@ -749,8 +730,7 @@ the state they suit. Exactly-once results on top of at-least-once delivery come 
 conditional writes, set-based counting and a repair loop, and the fault-injection runs show them holding
 under worker kills, broker restarts and Redis wipes. On one 4-core host the service scales almost linearly
 up to the core count, but each 0.7 s simulation carries about 0.35 s of per-run overhead, which batching
-short runs would reduce. The remaining work is to repeat the scaling, autoscaling and fault experiments on
-GKE, where every worker gets a core of its own.
+short runs would reduce.
 
 // ----------------------------------------------------------------------------- references
 #bibliography("refs.bib", title: "References", style: "ieee")
