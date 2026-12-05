@@ -13,7 +13,8 @@ export BSK_API_KEY = $(API_KEY)
 
 .DEFAULT_GOAL := help
 .PHONY: help install proto vendor test test-unit test-correctness test-integration build up down logs ps \
-        demo baseline scaling latency faults load analyze experiments k8s-local gke-setup gke-deploy
+        demo baseline scaling latency faults load overhead analyze experiments report k8s-local gke-setup \
+        gke-deploy
 
 help: ## Show this help
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-18s\033[0m %s\n", $$1, $$2}'
@@ -83,10 +84,20 @@ load: ## 30 s Locust run against the API
 	cd experiments && locust -f locustfile.py --host $(API_URL) --headless -u 20 -r 5 -t 30s \
 		--csv results/locust --only-summary
 
+overhead: ## Per-run cost of a fresh child process vs one long-lived process (worker image)
+	docker compose run --rm --no-deps -v "$$PWD/experiments:/app/experiments" -v "$$PWD/examples:/app/examples" \
+		--entrypoint python worker experiments/child_overhead.py $(SWEEP) --runs 40 --stdout \
+		> experiments/results/child_overhead-latest.json
+
 analyze: ## Plots and summary.md from the latest results
 	cd experiments && $(PYTHON) analyze.py
 
 experiments: baseline scaling faults load analyze ## Run the local experiment suite
+
+# --------------------------------------------------------------------------- report
+
+report: ## Build report/main.pdf with Typst (pip install typst)
+	cd report && $(PYTHON) -c "import typst; typst.compile('main.typ', output='main.pdf')"
 
 # --------------------------------------------------------------------------- kubernetes
 

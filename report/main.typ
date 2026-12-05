@@ -1,5 +1,5 @@
 // BSK-Cloud final report.
-// Build:  make report    (or: python -c "import typst; typst.compile('report/main.typ', output='report/main.pdf')")
+// Build:  make report    (or, in report/: python -c "import typst; typst.compile('main.typ', output='main.pdf')")
 
 // ----------------------------------------------------------------------------- theme
 #let doc-title = "BSK-Cloud: Spacecraft Simulation as a Service"
@@ -75,7 +75,17 @@
 #pad(x: 2.2em)[
   #set text(size: 10pt)
   #set par(spacing: 0.8em)
-  *Abstract.* «ABSTRACT»
+  *Abstract.* BSK-Cloud is a web service that runs Basilisk spacecraft simulations on a pool of
+  containerized workers. A user describes a scenario or a parameter sweep through a web form, a REST API or a
+  Python client. The service validates it, fans it out as jobs over RabbitMQ, runs each job in an isolated
+  child process and returns interactive plots, Parquet telemetry, Vizard replay files and per-sweep
+  statistics. PostgreSQL, Redis and object storage each hold the kind of state they suit. Delivery is
+  at-least-once, but results are exactly-once: an upload, commit, acknowledge order, conditional writes,
+  set-based completion counting and a reconciler make every repeated delivery harmless. On one 4-core host a
+  200-run Monte Carlo sweep takes 55 s with four workers, against 208 s with one worker and 137 s for the
+  same runs in a single Python process. In 140 runs disrupted by worker kills, broker restarts and Redis
+  wipes, every job produced exactly one result. The Kubernetes deployment with queue-driven autoscaling is
+  written, but its experiments have not been run yet.
 ]
 
 // ----------------------------------------------------------------------------- body
@@ -108,7 +118,13 @@ without losing or duplicating work. The proposal set four goals:
 + *Fault tolerance.* Killing workers mid-simulation never loses a job and never produces duplicate
   results.
 
-«INTRO_OUTCOME»
+All four goals are implemented, and three of them were demonstrated on a local Docker Compose
+deployment (@sec-eval). The web UI runs scenarios and sweeps end to end, 200-run sweeps fan out and are
+summarized, and fault-injection runs with worker kills, broker restarts and Redis wipes ended with exactly
+one result per job. The scaling goal is met only in part: throughput grows almost linearly with the number
+of workers up to the host's four cores, and the autoscaling configuration exists, but the cluster
+measurements it needs have not been made. Every number in this report was measured on that one host;
+results that need the Google Kubernetes Engine (GKE) deployment are marked as pending.
 
 = Architecture
 
@@ -165,8 +181,8 @@ main additions are a reconciler process, per-user quotas and an attempt history,
     [Component], [Technology], [Role],
     midrule,
     [Simulation engine], [Basilisk 2.12 (`bsk`)], [Orbit and attitude dynamics, reaction wheels, flight-software modules, Vizard files],
-    [REST API], [FastAPI, Pydantic], [Validation, sweep expansion, quotas, job creation, status, signed links, web UI],
-    [Encoding], [Protobuf, JSON, Parquet], [Queue messages, public API, telemetry time series],
+    [REST API], [FastAPI @fastapi, Pydantic], [Validation, sweep expansion, quotas, job creation, status, signed links, web UI],
+    [Encoding], [Protobuf @protobuf, JSON, Parquet], [Queue messages, public API, telemetry time series],
     [Message queue], [RabbitMQ 3.13], [Durable work queues, priorities, acknowledgements, dead-letter queues],
     [Workers], [Docker image with Basilisk], [Run one job at a time in a child process, upload outputs, commit results],
     [Database], [PostgreSQL 16], [Users, sweeps, jobs, results and every attempt],
@@ -331,7 +347,7 @@ sets. Every repair is idempotent, so republishing a job that was in fact deliver
     [API dies after commit, before publish], [The reconciler republishes rows with no `published_at` (outbox).],
     [Aggregation never published], [The reconciler re-queues it for sweeps whose jobs are all terminal.],
     [Redis loses its data], [Status falls back to PostgreSQL; the reconciler rebuilds sweep sets from it.],
-    [RabbitMQ restarts], [Queues and messages are durable; workers reconnect with backoff and unacknowledged messages return to the queue.],
+    [RabbitMQ restarts], [Queues and messages are durable and unacknowledged messages return to the queue. Workers reconnect with backoff or, in a case found by fault injection, exit and are restarted by Docker or Kubernetes (@sec-faults).],
     [Scale-down (`SIGTERM`)], [The worker finishes its current job before exiting; prefetched messages are returned.],
     bottomrule,
   ),
@@ -355,15 +371,302 @@ as described above, and the fault-injection experiment checks the result directl
 
 = Testing and correctness <sec-testing>
 
-«TESTING»
+The project has 128 automated tests in three suites (`make test-unit`, `make test-correctness`,
+`make test-integration`), and all of them pass.
+
+*Unit tests (110)* run the API, the worker's message handling, the reconciler and the Redis scripts in one
+process against SQLite, fakeredis, an in-memory queue and local storage, so they need no running services.
+Besides validation, sweep expansion, authentication, quotas and the client's retry logic, most of them
+exercise the delivery cases of @tab-failures directly. A result whose acknowledgement is lost is not
+re-run when it is redelivered; duplicate deliveries do not inflate the sweep counters; the conditional update
+rejects a second writer; a job that crashes its worker is dead-lettered after three attempts; a killed
+worker's attempt is closed as `lost`; a shutdown requeues the job without charging an attempt; and the
+reconciler republishes jobs lost in a broker outage, rebuilds the counters after Redis loses its data and
+recovers a lost aggregation message. Executor tests crash and time out real child processes, and a
+regression test forks Parquet-writing jobs from a preloaded worker to guard against the deadlock described
+in @sec-learned.
+
+*Physics tests (10)* compare the templates with references that do not use BSK-Cloud
+(@tab-correctness). Orbit runs are checked against closed-form results: Kepler propagation over two
+periods of an orbit with $a = 8000$ km and $e = 0.1$; conservation of energy and semi-major axis over
+6000 s; the secular nodal-regression rate caused by $J_2$, $dot(Omega) = -3/2 thin n J_2 (R slash p)^2 cos i$,
+over one day at $a = 7078$ km and $i = 51.6 degree$; and the decay rate of a circular orbit at 400 km under
+drag, $dot(a) = -rho sqrt(mu a) thin C_D A slash m$, over five orbits. The attitude template is checked against Basilisk's own
+`scenarioAttitudeFeedbackRW` example, rebuilt in the test suite directly from Basilisk modules, and
+reproduces its trajectories exactly. Two further tests check that a re-entering orbit stops early and that a
+constant disturbance torque loads the wheels.
+
+#figure(
+  table(
+    columns: (auto, auto, auto, auto),
+    align: (left, left, left, left),
+    toprule,
+    [Check], [Reference], [Tolerance], [Measured],
+    midrule,
+    [Kepler orbit, 2 periods], [Kepler's equation], [position < 5 m], [max 0.76 m],
+    [Energy, 6000 s], [constant], [relative < $10^(-8)$], [$2.6 times 10^(-11)$],
+    [Semi-major axis, same run], [constant], [< 1 m], [0.18 mm],
+    [$J_2$ nodal regression, 1 day], [$dot(Omega) = -4.299 degree$/day], [2 %], [$-4.316 degree$/day (0.4 %)],
+    [Drag decay at 400 km, 5 orbits], [$dot(a) = -276.0$ m/day], [15 %], [$-276.2$ m/day (0.08 %)],
+    [Attitude, 600 s, 601 samples], [Basilisk example], [MRP $10^(-8)$, wheels $10^(-4)$ rpm], [identical],
+    [Closed loop, 3 modes, 900 s], [convergence], [< 0.1°, no saturation], [0.006°, 0.016°, 0.016°],
+    bottomrule,
+  ),
+  caption: [Physics checks of the templates, which run the service's own template code. The closed-loop row
+    lists inertial, nadir and velocity pointing.],
+) <tab-correctness>
+
+*Integration tests (8)* run through the Python client against the live Compose stack: health and
+authentication, an attitude job end to end (including downloading its outputs through signed URLs and
+reading the Parquet file), an orbit job with $J_2$, a sweep's fan-out and aggregation, a poison job that
+ends up dead-lettered, transient failures that are retried, and the per-sweep run cap. I also drove the web
+UI with a scripted headless browser (Playwright): submitting a run, defining a sweep, and opening the result,
+sweep and system pages.
 
 = Evaluation <sec-eval>
 
-«EVALUATION»
+The proposal defined five experiments (scaling, latency breakdown, API under load, fault
+tolerance and autoscaling). The first four were run on the local deployment; @tab-success at the end of
+this section compares the results with the proposal's criteria of success.
+
+== Setup
+
+All experiments ran on one virtual machine with 4 vCPUs (Intel Xeon, 2.30 GHz) and 15 GB of memory,
+under Docker 29.9 and Compose 5.7. Each worker container is limited to one CPU and 1.5 GB. The API,
+PostgreSQL, Redis, RabbitMQ, the object store, the reconciler and the load generators share the same host.
+
+The workload is `examples/sweep_mc_attitude.json`, a 200-run Monte Carlo study of the `attitude_rw`
+template: nadir pointing with gravity-gradient torque for 600 s of simulated time at a 0.1 s step, logged
+every 2 s, with dispersed inertia (normal, 5 % per axis), initial body rates (uniform, ±1, ±1 and
+±2 deg/s) and initial wheel speeds (normal, $sigma = 500$ rpm). Each run writes all outputs except the
+Vizard file. The serial baseline (`experiments/serial_baseline.py`) runs the same 200 scenarios one after
+another in a single Python process inside the worker image, with the same templates and output writers but
+no queue, database or object storage. It takes 137.5 s, or 0.69 s per run.
+
+== Scaling <sec-scaling>
+
+Each worker count ran the full 200-run sweep twice, submitted all at once to an idle system
+(@tab-scaling, @fig-scaling). The two repetitions differ by at most 2 %, and every run succeeded.
+
+#figure(
+  table(
+    columns: (auto, auto, auto, auto, auto, auto, auto),
+    align: (right, right, right, right, right, right, right),
+    toprule,
+    [Workers], [Makespan (s)], [Runs/s], [Speedup vs 1 worker], [Speedup vs serial], [Median queue wait (s)], [Mean run step (s)],
+    midrule,
+    [1], [208.5], [0.96], [1.00], [0.66], [103.2], [0.95],
+    [2], [103.0], [1.94], [2.02], [1.33], [51.2], [0.94],
+    [4], [55.3], [3.62], [3.77], [2.49], [27.1], [0.99],
+    [8], [59.1], [3.38], [3.53], [2.33], [27.5], [2.12],
+    bottomrule,
+  ),
+  caption: [Scaling of the 200-run sweep, means of two repetitions. The serial baseline takes 137.5 s.],
+) <tab-scaling>
+
+#figure(
+  image("figures/scaling.svg", width: 92%),
+  caption: [Scaling with the number of workers on a 4-vCPU host (dotted line). Points are means of two
+    repetitions; error bars on the makespan span both and are smaller than the markers. Speedup is relative to
+    the serial baseline (the dashed line is ideal scaling), and efficiency is that speedup divided by the
+    number of workers.],
+) <fig-scaling>
+
+Throughput grows almost linearly with the number of workers up to the host's four cores: two workers are
+2.02 times as fast as one and four are 3.77 times as fast, a parallel efficiency of 94 % relative to one
+worker. Eight workers are slower than four. Eight single-threaded processes now share four cores, so the
+mean run step more than doubles to 2.1 s, and the extra contention costs about 7 % of throughput. Four
+workers is therefore the best setting on this host; the eight- and sixteen-worker runs of the proposal need
+a cluster where each worker has a core of its own.
+
+Against the serial baseline the picture is less flattering. One worker takes 52 % longer than the plain
+loop (208.5 s against 137.5 s), so four workers are only 2.49 times as fast as the baseline. @sec-overhead
+breaks this overhead down.
+
+When a whole sweep is submitted at once, queue wait dominates the time from submission to result: the median
+run waits 103 s with one worker and 27 s with four, halving with each doubling of the workers up to the
+core count. The run itself takes about 1 s.
+
+== Where the time goes <sec-overhead>
+
+Every job records its queue wait, its run step (building the simulation, Basilisk's integration and
+writing the outputs), the integration alone, the upload, and the commit, status update and acknowledgement.
+To separate the cost of the process model from the rest of the service, a separate benchmark
+(`experiments/child_overhead.py`, `make overhead`) ran the first 40 scenarios of the sweep inside the worker
+image twice: once one after another in a single process, and once each in a fresh child of a fork server
+preloaded exactly as a worker's is. @tab-overhead puts the two side by side with the service's own
+timings.
+
+#figure(
+  table(
+    columns: (auto, auto, auto, auto, auto),
+    align: (left, right, right, right, right),
+    toprule,
+    [Mean per run (s)], [One process], [Fresh child], [Service, 1 worker], [Service, 4 workers],
+    midrule,
+    [Basilisk integration], [0.112], [0.117], [0.137], [0.138],
+    [Build and write outputs], [0.634], [0.736], [0.803], [0.845],
+    [Upload outputs], [–], [–], [0.042], [0.050],
+    [Commit, status, acknowledge], [–], [–], [0.039], [0.045],
+    midrule,
+    [Total], [0.746], [0.853], [1.021], [1.078],
+    bottomrule,
+  ),
+  caption: [Per-run time. The first two columns are the benchmark (40 scenarios, no queue, database or
+    storage); the last two are the first repetition of the scaling experiment (200 runs each).],
+) <tab-overhead>
+
+Basilisk is the smallest part of a run: about 0.11 s of integration, against 0.63 s for writing the
+Parquet telemetry, the browser preview and the summary plot. A fresh child adds 0.11 s per run (14 %),
+most of it in output writing, presumably because whatever a long-lived process caches across runs has to be
+rebuilt in every child. Inside the service the run step takes another 0.09 s. Part of that is visible in the
+integration time, which includes a check of the job's cancellation flag in Redis before each of the 50
+chunks the run is split into, a check the benchmark skips; the rest I did not break down further. Upload and
+commit add 0.04 s each. With four workers every stage is a few percent slower again, because the workers
+compete with each other and with the other services for the same cores.
+
+Together these explain the roughly 0.35 s per run by which one worker trails the serial baseline: about a
+third is process isolation, a third the service's own work in the run step and a third storage and
+database round trips. The two single-process measurements, 0.69 s for all 200 scenarios and 0.75 s for the
+first 40, differ by the choice of scenarios and by run-to-run noise. For this workload the overhead is
+large because each simulation is short; for a run that simulates hours rather than minutes it would be
+negligible.
+
+== API under load <sec-api>
+
+Status polling must stay fast while the workers are busy. Locust @locust simulated 50 read-only users,
+each waiting 0.5–2 s between requests that mix status polls, job listings, result look-ups, template
+fetches and validation, about 40 requests per second in total. They ran for 60 s on an idle system and then
+for 140 s while a 200-run sweep ran on four workers (@tab-api).
+
+#figure(
+  table(
+    columns: (auto, auto, auto, auto, auto, auto, auto),
+    align: (left, right, right, right, right, right, right),
+    toprule,
+    table.header(
+      table.cell(rowspan: 2, align: bottom)[Endpoint], table.cell(colspan: 3, align: center)[Idle system],
+      table.cell(colspan: 3, align: center)[During sweep],
+      [p50 (ms)], [p95 (ms)], [p99 (ms)], [p50 (ms)], [p95 (ms)], [p99 (ms)],
+    ),
+    midrule,
+    [`GET /jobs/{id}` (status)], [4], [7], [15], [4], [10], [18],
+    [`GET /jobs` (list of 20)], [9], [42], [93], [10], [28], [70],
+    [`GET /jobs/{id}/results`], [8], [14], [23], [8], [20], [29],
+    [`GET /templates`], [4], [5], [11], [4], [8], [12],
+    [`POST /validate`], [4], [6], [10], [4], [8], [13],
+    midrule,
+    [All (2,393 and 5,596 requests)], [4], [12], [42], [5], [13], [31],
+    bottomrule,
+  ),
+  caption: [API response times with 50 polling users, before and during a 200-run sweep. No request failed.],
+) <tab-api>
+
+Response times barely moved. The median stayed at 4–5 ms, the 95th percentile of status checks went from
+7 to 10 ms, and no request failed, because status reads come from Redis rather than PostgreSQL and the API
+does no simulation work. The sweep itself took 61.0 s instead of 55.3 s, 10 % longer, because the API,
+Redis, PostgreSQL and the load generator took CPU time from the workers on the same four cores. On
+separate nodes this interference should disappear, but that remains to be shown on GKE. An earlier mixed
+test with 20 users that also submitted simulations (15.5 requests per second) had a median of 4 ms and a
+95th percentile of 17 ms, also without failures.
+
+== Fault tolerance <sec-faults>
+
+The fault-injection script (`experiments/fault_injection.py`) submits a sweep of `diagnostic` jobs, each
+burning 3 s of CPU, and injects faults at fixed intervals while it runs. When the sweep is finished it
+checks four invariants against the attempts endpoint, the database and Redis: every run is `DONE`, the
+number of result rows equals the number of done jobs, the Redis counters match the database, and the
+sweep's summary was written. Two configurations were run (@tab-faults, @fig-faults):
+
+- *Worker kills:* 60 runs on three workers, five `SIGKILL`s of a busy worker about every 6.5 s; a killed
+  worker comes back after 5 s.
+- *Mixed:* 80 runs on four workers, six faults about every 8.5 s cycling through a worker kill, a broker
+  restart and a Redis `FLUSHALL`.
+
+#figure(
+  table(
+    columns: (auto, auto, auto),
+    align: (left, center, center),
+    toprule,
+    [], [Worker kills], [Mixed],
+    midrule,
+    [Runs], [60], [80],
+    [Worker kills / broker restarts / Redis flushes], [5 / 0 / 0], [2 / 2 / 2],
+    [Time to finish (s)], [80], [86],
+    [Attempts: succeeded / lost / duplicate], [60 / 4 / 0], [80 / 2 / 6],
+    [Redelivered attempts], [4], [8],
+    [Result rows], [60], [80],
+    midrule,
+    [Every run `DONE`], [pass], [pass],
+    [Result rows equal done jobs], [pass], [pass],
+    [Redis counters match database], [pass], [pass],
+    [Sweep summary written], [pass], [pass],
+    bottomrule,
+  ),
+  caption: [Fault injection. "Lost" attempts belong to killed workers; "duplicate" attempts are redeliveries of
+    jobs that were already `DONE`, acknowledged without running.],
+) <tab-faults>
+
+#figure(
+  placement: auto,
+  grid(columns: 1, row-gutter: 0.5em,
+    image("figures/fault_injection.svg", width: 86%),
+    text(size: 9pt)[(a) Worker kills],
+    v(0.3em),
+    image("figures/fault_injection_mixed.svg", width: 86%),
+    text(size: 9pt)[(b) Worker kills, broker restarts and Redis flushes],
+  ),
+  caption: [Completed runs over time while faults are injected (dotted lines).],
+) <fig-faults>
+
+In both runs every job finished with exactly one result. With worker kills only, four of the five kills
+left an attempt behind that was closed as `lost` when its message was redelivered; the redelivered jobs ran
+again and completed, and progress continued at a slightly lower rate while a worker was missing.
+
+The mixed run exercised the other recovery paths. When the broker restarted, workers that had just
+committed a result could not acknowledge it, so six messages were redelivered for jobs that were already
+`DONE`; the workers recognized them and acknowledged them without running them again. Each broker restart
+stopped progress for about 9 s (@fig-faults b). The broker takes a few seconds to come back, and the
+workers recover by restarting: after the broker closes the connection, the client library raises an
+exception that the worker's reconnect loop does not catch, so the worker exits and Docker restarts it,
+which with the fork server's warm-up takes about 4 s. Recovery is correct but slower than it needs to be,
+and the fix is a broader `except` clause in the worker's main loop. Both Redis flushes happened to fall
+inside these pauses, so their own effect cannot be separated in this run; status reads fell back to
+PostgreSQL in the meantime, and the counters matched the database at the end.
+
+== Autoscaling and cluster runs
+
+#pending[The Kubernetes manifests deploy a KEDA `ScaledObject` that scales workers from 0 to 16 replicas
+  on queue length, and `experiments/autoscale_watch.py` records queue depth and worker count while a burst
+  of jobs drains. The autoscaling experiment, the 8- and 16-worker scaling runs on separate nodes, and fault
+  injection by pod deletion (`BSK_BACKEND=k8s`) have not been run, so there are no results for them yet.]
+
+== Summary against the proposal
+
+@tab-success compares each experiment with the criterion of success that the proposal set for it.
+
+#figure(
+  placement: auto,
+  table(
+    columns: (auto, 1fr, 1fr),
+    align: (left, left, left),
+    toprule,
+    [Experiment], [Success criterion from the proposal], [Result],
+    midrule,
+    [Scaling], [Near-linear speedup until nodes are saturated], [Met up to the host's 4 cores (3.77× with 4 workers); 8 and 16 workers on GKE pending],
+    [], [Per-job overhead small relative to run time], [Not met for this workload: about 0.35 s of overhead on a 0.69 s run],
+    [Latency breakdown], [Clear picture of where time goes; queue wait shrinks as workers scale up], [Met: @tab-overhead; median queue wait falls from 103 s to 27 s with 1 to 4 workers],
+    [API under load], [Low p95 for status checks; polling does not affect job throughput], [p95 of status checks 10 ms during a sweep; the sweep was 10 % slower on the shared host (GKE pending)],
+    [Fault tolerance], [Every job finishes exactly once], [Met with worker kills, broker restarts and Redis flushes; pod deletion on GKE pending],
+    [Autoscaling], [Workers scale up with queue depth and back down], [Pending (GKE)],
+    bottomrule,
+  ),
+  caption: [Results against the proposal's definition of success.],
+) <tab-success>
 
 = Discussion
 
-== What I learned
+== What I learned <sec-learned>
 
 *Delivery guarantees push work into the application.* RabbitMQ provides at-least-once delivery, not
 exactly-once. Exactly-once _results_ had to be assembled from an ordering rule (upload, commit,
@@ -385,11 +688,13 @@ modules in every child (about 0.4 s each), because preloading only `__main__` di
 naming the modules explicitly brought child start-up down to about 15 ms.
 
 *Per-job overhead decides the economics.* For the attitude workload used here, Basilisk's integration
-is about 150 ms of a roughly 1 s run; writing plots and Parquet takes most of the rest. Preloading
-pandas and warming matplotlib's text-layout and math-text caches in the fork server cut output time
-per run from about 0.9 s to 0.6 s. Even so, a single worker is slower than running the same sweep in one process, because each
-run also pays for queueing, a child process, uploads and a database commit (@sec-eval). The service
-wins through parallelism, and its overhead would matter less for longer simulations.
+takes about 0.13 s of the roughly 1 s a run costs the service; building the simulation and writing Parquet,
+the preview and the plot take most of the rest (@tab-overhead). Output writing was also where the fork
+server hurt most: before I preloaded pandas and warmed matplotlib's text-layout and math-text caches in the
+fork server, a child spent about 0.9 s per run on outputs in a spot check, against 0.72 s now and 0.63 s
+in a long-lived process. Even so, one worker is about 50 % slower than a plain loop over the same
+scenarios, because each run also pays for a fresh process, uploads and a database commit. The service wins
+through parallelism, and its overhead would matter much less for longer simulations.
 
 *Long jobs need heartbeats and aligned timeouts.* A worker must keep servicing AMQP heartbeats while
 its child runs, or the broker closes the connection and redelivers a job that is still running. The
@@ -422,7 +727,9 @@ All measurements in this report come from Docker Compose on one 4-vCPU host, whe
 memory bandwidth and disk with each other and with the API, databases, broker and object store. The
 GKE manifests and scripts are written, but the cluster experiments (8 and 16 workers on separate
 nodes, autoscaling, and pod deletion on Kubernetes) have not been run yet. The workload is also short;
-longer simulations would shift the balance between Basilisk time and per-job overhead.
+longer simulations would shift the balance between Basilisk time and per-job overhead. Workers survive a
+broker restart only because Docker restarts them, as @sec-faults describes; catching the exception in the
+worker's main loop would avoid the restart and its warm-up.
 
 The next steps are the GKE runs, then the proposal's stretch goals: running workers on Spot VMs and
 measuring how preemption affects completion time and cost, and comparing Cloud Pub/Sub with RabbitMQ.
@@ -434,7 +741,16 @@ already has modules and example scenarios.
 
 = Conclusion
 
-«CONCLUSION»
+BSK-Cloud turns Basilisk into a service that a student can use from a browser: a scenario or a
+200-run Monte Carlo study is a form or a JSON document, and the results come back as interactive plots,
+telemetry files and sweep statistics. Most of the work went into the distributed system around the
+simulator. RabbitMQ decouples the API from the workers, and PostgreSQL, Redis and object storage each hold
+the state they suit. Exactly-once results on top of at-least-once delivery come from an ordering rule,
+conditional writes, set-based counting and a repair loop, and the fault-injection runs show them holding
+under worker kills, broker restarts and Redis wipes. On one 4-core host the service scales almost linearly
+up to the core count, but each 0.7 s simulation carries about 0.35 s of per-run overhead, which batching
+short runs would reduce. The remaining work is to repeat the scaling, autoscaling and fault experiments on
+GKE, where every worker gets a core of its own.
 
 // ----------------------------------------------------------------------------- references
 #bibliography("refs.bib", title: "References", style: "ieee")
