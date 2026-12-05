@@ -12,6 +12,10 @@ served from Redis.
         --headless -u 200 -r 20 -t 3m --csv experiments/results/locust
 
 Rate-limited answers (429) are reported as failures so they stay visible.
+
+``BSK_LOAD_READ_ONLY=1`` turns off submissions: users only poll status, list
+jobs and fetch results of existing runs. Run it during a sweep to check that
+polling traffic does not slow the workers down.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ import random
 from locust import HttpUser, between, task
 
 API_KEY = os.environ.get("BSK_API_KEY", "demo-key")
+READ_ONLY = os.environ.get("BSK_LOAD_READ_ONLY", "").lower() in ("1", "true", "yes")
 DIAG = {"template": "diagnostic", "work_s": float(os.environ.get("BSK_LOAD_WORK_S", "0.05")), "output_kb": 1}
 ATTITUDE = {"template": "attitude_rw", "control": {"pointing_mode": "nadir"},
             "simulation": {"duration_s": 300, "step_s": 0.1, "log_interval_s": 1, "vizard": False}}
@@ -35,11 +40,15 @@ class ApiUser(HttpUser):
     def on_start(self) -> None:
         self.client.headers["X-API-Key"] = API_KEY
         self.job_ids: list[str] = []
+        if READ_ONLY:  # poll runs that already exist
+            r = self.client.get("/api/v1/jobs?limit=20", name="/api/v1/jobs")
+            if r.status_code == 200:
+                self.job_ids = [j["job_id"] for j in r.json().get("items", [])]
 
     @task(5)
     def poll_status(self) -> None:
         if not self.job_ids:
-            return self.submit()
+            return None if READ_ONLY else self.submit()
         job_id = random.choice(self.job_ids)
         self.client.get(f"/api/v1/jobs/{job_id}", name="/api/v1/jobs/[id]")
 
@@ -57,6 +66,8 @@ class ApiUser(HttpUser):
 
     @task(1)
     def submit(self) -> None:
+        if READ_ONLY:
+            return self.poll_status()
         with self.client.post("/api/v1/simulations", json={"scenario": DIAG}, catch_response=True) as r:
             if r.status_code == 202:
                 self.job_ids = (self.job_ids + [r.json()["job_id"]])[-20:]

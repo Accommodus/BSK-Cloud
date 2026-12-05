@@ -59,6 +59,7 @@ def main() -> int:
     p.add_argument("--kills", type=int, default=6, help="number of faults to inject")
     p.add_argument("--restart-delay", type=float, default=5.0, help="compose: seconds before a killed worker returns")
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--name", default="fault_injection", help="results file name")
     a = p.parse_args()
 
     import json
@@ -120,7 +121,7 @@ def main() -> int:
     out = {"experiment": "fault_injection", "backend": backend.kind, "sweep_id": sid, "runs": a.runs,
            "faults": faults, "elapsed_s": elapsed, "events": events, "timeline": timeline, "attempts": rep,
            "redis_status": final, "checks": checks, "passed": all(checks.values())}
-    save("fault_injection", out)
+    save(a.name, out)
     log(f"done in {elapsed:.0f}s: {rep['attempt_outcomes']}, {rep['redelivered_attempts']} redelivered attempts")
     for k, v in checks.items():
         print(f"  {'PASS' if v else 'FAIL'}  {k}")

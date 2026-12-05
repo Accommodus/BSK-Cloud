@@ -73,6 +73,7 @@ def main() -> int:
     p.add_argument("--baseline", help="serial_baseline JSON for speedup (default: the N=1 makespan)")
     p.add_argument("--settle", type=float, default=5.0, help="seconds to wait after workers are up")
     p.add_argument("--keep-scale", action="store_true", help="do not hand the replica count back to KEDA")
+    p.add_argument("--name", default="scaling", help="results file name (e.g. scaling_under_load)")
     a = p.parse_args()
 
     spec = json.loads(Path(a.sweep).read_text())
@@ -117,7 +118,7 @@ def main() -> int:
                         "speedup": serial / m, "efficiency": serial / m / n})
     out = {"experiment": "scaling", "sweep_file": a.sweep, "backend": backend.kind, "reference": ref_label,
            "reference_s": serial, "summary": summary, "runs": results}
-    save("scaling", out)
+    save(a.name, out)
     print(f"\n{'N':>3} {'makespan s':>11} {'runs/s':>8} {'speedup':>8} {'eff.':>6}")
     for s in summary:
         print(f"{s['workers']:>3} {s['makespan_s']:>11.1f} {s['throughput_runs_per_s']:>8.2f} "
