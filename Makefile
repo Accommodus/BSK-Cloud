@@ -13,7 +13,7 @@ export BSK_API_KEY = $(API_KEY)
 
 .DEFAULT_GOAL := help
 .PHONY: help install proto vendor test test-unit test-correctness test-integration build up down logs ps \
-        demo baseline scaling latency faults load overhead analyze experiments report k8s-local gke-setup \
+        demo baseline scaling latency faults load overhead analyze experiments report slides k8s-local gke-setup \
         gke-deploy
 
 help: ## Show this help
@@ -98,6 +98,9 @@ experiments: baseline scaling faults load analyze ## Run the local experiment su
 
 report: ## Build report/main.pdf with Typst (pip install typst)
 	cd report && $(PYTHON) -c "import typst; typst.compile('main.typ', output='main.pdf')"
+
+slides: ## Build video/slides.pdf with Typst (pip install typst)
+	cd video && $(PYTHON) -c "import typst; typst.compile('slides.typ', output='slides.pdf')"
 
 # --------------------------------------------------------------------------- kubernetes
 
