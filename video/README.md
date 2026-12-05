@@ -4,8 +4,10 @@ Everything for the 4–7 minute project video (presentation + required live demo
 
 | File | What it is |
 |---|---|
-| `slides.pdf` | 14 slides (16:9). Present full screen from any PDF viewer. |
-| `slides.typ` | Slide source. Rebuild with `make slides`. |
+| `BSK-Cloud.pptx` | **The deck to present**: 14 slides (16:9), opens in PowerPoint, Keynote or Google Slides. The script is in each slide's speaker notes. |
+| `build_deck.js` | Generator for the pptx (pptxgenjs). Not needed unless you want to change it. |
+| `slides.pdf` | The older, plainer Typst version of the same slides (same text). |
+| `slides.typ` | Source of `slides.pdf`. Rebuild with `make slides`. |
 | `script.md` | Word-for-word script with slide cues and timings (~6:30 total). |
 | this file | Recording plan, environment setup and demo commands. |
 
