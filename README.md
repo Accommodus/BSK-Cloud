@@ -2,6 +2,9 @@
 
 Spacecraft simulation as a service, built on [Basilisk](https://avslab.github.io/basilisk/).
 
+**Team:** Cannon Whitney (individual project). Final project report: [`report/main.pdf`](report/main.pdf)
+(source `report/main.typ`, build with `make report`).
+
 Submit a scenario (an orbit, or a spacecraft pointing with reaction wheels) or a whole
 parameter sweep / Monte Carlo campaign over HTTP; a pool of containerized Basilisk
 workers runs the cases in parallel, and you get telemetry, plots, Vizard playback files

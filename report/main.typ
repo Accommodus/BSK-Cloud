@@ -60,7 +60,7 @@
   #v(0.1em)
   #text(size: 12.5pt)[Spacecraft Simulation as a Service, built on Basilisk]
   #v(0.7em)
-  Cannon Whitney
+  Cannon Whitney (individual project)
   #v(0.1em)
   #text(size: 10pt)[Final Project Report #h(0.4em) · #h(0.4em) December 2026 #h(0.4em) · #h(0.4em)
     #link("https://github.com/Accommodus/BSK-Cloud")[github.com/Accommodus/BSK-Cloud]]
@@ -190,6 +190,7 @@ carries a different kind of state. PostgreSQL holds what must survive anything (
 which results exist). Redis holds what changes many times per second and is read constantly (status,
 progress, counters), so polling never touches the database. Object storage holds large write-once
 files that clients download directly. RabbitMQ holds the work that has not been done yet.
+@sec-choices explains each choice and its trade-offs.
 
 == Data path <sec-path>
 
@@ -218,6 +219,96 @@ The numbered steps match @fig-arch.
 + *Download.* `GET /jobs/{id}/results` returns metrics from PostgreSQL and short-lived signed URLs.
   The browser fetches the preview directly from the bucket and draws it with Plotly, so large files
   never pass through the API.
+
+== Component choices <sec-choices>
+
+This section takes each component in turn: what it does, why I chose it over the alternatives, what it
+costs, and which other components it talks to.
+
+*Basilisk (simulation engine).* _Purpose:_ the orbit and attitude dynamics, reaction-wheel models and
+flight-software modules behind every run. _Why:_ it is open source, written in C++ with a Python
+interface, ships tested modules for exactly the scenarios the service offers, and writes Vizard files
+for 3D playback. _Trade-offs:_ it is a large native dependency, so it lives only in the worker image, and a
+simulation that crashes takes its whole process down, which is why each job runs in its own child process. _Interactions:_ called only by workers, from the template code.
+
+*FastAPI and Pydantic (REST API).* _Purpose:_ the single entry point for clients: validation, sweep
+expansion, quotas, job creation, status and download links. _Why:_ Pydantic models describe each
+template's parameters once and give both request validation and a JSON Schema, which the web UI turns
+into its form; FastAPI adds OpenAPI documentation, and the Python ecosystem matches Basilisk's. _Trade-offs:_
+Python is slower than Go or Java for request handling, which does not matter here because the API does
+no simulation work (status reads take 4–5 ms, @sec-api). An RPC framework such as gRPC was not
+used because browsers and scripts call the API directly. _Interactions:_ writes jobs to PostgreSQL,
+seeds status in Redis, publishes to RabbitMQ and signs object-storage URLs.
+
+*Protobuf, JSON and Parquet (encoding).* _Purpose:_ protobuf encodes the `SimJob` and `AggregateJob`
+queue messages, JSON is the public API format, and Parquet stores telemetry. _Why:_ protobuf gives a
+typed, versioned, compact contract between the API and workers, and Basilisk already uses it for Vizard
+files; JSON is what browsers and scripts expect; Parquet is columnar and compressed, keeps units in its
+schema and loads directly into pandas. _Trade-offs:_ protobuf needs generated code and couples versions,
+which I avoided by shipping the compiled schema descriptor (@sec-learned); messages are not
+human-readable in the broker's UI. _Interactions:_ API to RabbitMQ to workers (protobuf), clients to API
+(JSON), workers to object storage to clients (Parquet).
+
+*RabbitMQ (message queue).* _Purpose:_ holds the work that has not been done and hands it to workers one
+job at a time. _Why:_ per-message acknowledgements with redelivery, prefetch limits, message priorities
+and dead-letter exchanges are exactly the features a job queue needs, and its queue length can drive an
+autoscaler. Redis lists would lose jobs whose worker dies; Kafka's partitioned log suits event streams
+better than individually acknowledged long jobs; Cloud Pub/Sub would tie local development to Google
+Cloud. _Trade-offs:_ delivery is at-least-once, so duplicates must be handled (@sec-reliability); it is
+one more stateful service to run, and a single node is a single point of failure, although queues and
+messages survive its restart. _Interactions:_ the API and the reconciler publish; workers consume and
+publish aggregation jobs.
+
+*Workers in Docker containers.* _Purpose:_ run simulations, upload outputs, commit results and aggregate
+sweeps. _Why:_ a container image freezes Basilisk and its Python stack, so every worker is identical and
+the pool scales by starting more copies; one CPU per container makes throughput predictable. Each job
+runs in a child process from a warm fork server so a crash or hang kills only that job. _Trade-offs:_ the
+fresh child adds about 0.1 s per run (@sec-overhead), and images are large because of Basilisk.
+_Interactions:_ consume from RabbitMQ, write status to Redis, write results and attempts to PostgreSQL,
+upload to object storage.
+
+*PostgreSQL (database).* _Purpose:_ the durable record of users, API keys, sweeps, jobs, results and every
+attempt. _Why:_ transactions and conditional updates are what makes the result commit exactly-once
+(`UPDATE ... WHERE status NOT IN (terminal)`, primary key on the result), and relational queries suit
+sweep summaries and the attempt history. A document store would make these guarantees harder.
+_Trade-offs:_ every run costs a few writes (about 0.04 s including the Redis update and acknowledgement),
+and a single primary limits write throughput at very large scale. _Interactions:_ written by the API and
+workers, read by the API, and used by the reconciler to rebuild Redis state.
+
+*Redis (key-value store).* _Purpose:_ fast-changing state: job status and progress, sweep completion sets,
+attempt counters, rate-limit buckets and the worker registry. _Why:_ in-memory reads and writes take well
+under a millisecond, so clients can poll without loading the database, and Lua scripts make "add this job
+to the done set and tell me if the sweep is complete" a single atomic step. _Trade-offs:_ data can be lost
+on restart, so nothing in Redis is the only copy: status falls back to PostgreSQL and the reconciler
+rebuilds the sets, which the fault-injection experiment exercised by flushing Redis twice.
+_Interactions:_ written by the API and workers, read by the API and the web UI's polling.
+
+*Object storage (S3 API, SeaweedFS).* _Purpose:_ the output files of every run and sweep. _Why:_ files of
+megabytes do not belong in a database or a message, object storage is cheap and scales without limit, and
+signed URLs let browsers download directly so large files never pass through the API. The S3 API runs the
+same against SeaweedFS locally and cloud stores. _Trade-offs:_ no transactions, so outputs go to
+deterministic keys and a retry overwrites them; signed URLs must be signed for the host the browser uses.
+_Interactions:_ workers upload, the API signs URLs, clients download.
+
+*Reconciler.* _Purpose:_ a small loop that repairs what the other components can leave behind: jobs
+committed but never published, sweeps whose aggregation was lost, and Redis state after a wipe. _Why:_ a
+transactional outbox is simpler than a distributed transaction across PostgreSQL and RabbitMQ.
+_Trade-offs:_ repairs happen on a timer (30 s for unpublished jobs), not instantly. _Interactions:_ reads
+PostgreSQL, publishes to RabbitMQ and rewrites Redis.
+
+*Docker Compose (orchestration).* _Purpose:_ starts the whole stack with one command and sets the number
+of workers. _Why:_ the same images run on a laptop or a VM, and health checks order start-up. _Trade-offs:_
+everything runs on one machine, so the services compete for CPU (@sec-api), and the worker count is fixed
+at start-up.
+
+*Web front end (HTML, JavaScript, Plotly).* _Purpose:_ scenario builder, run and sweep pages, interactive
+plots and a system page with queue depth and workers. _Why:_ a single static page needs no build step and
+is served by the API; Plotly gives zoomable plots from the preview files. _Trade-offs:_ progress is polled
+rather than pushed. _Interactions:_ calls the API and fetches outputs from object storage.
+
+*Hardware.* All development and measurements used one virtual machine with 4 vCPUs (Intel Xeon,
+2.30 GHz) and 15 GB of memory. Each worker container is limited to one CPU and 1.5 GB; the other services
+share the remaining capacity.
 
 = Implementation
 
@@ -408,6 +499,25 @@ reading the Parquet file), an orbit job with $J_2$, a sweep's fan-out and aggreg
 ends up dead-lettered, transient failures that are retried, and the per-sweep run cap. I also drove the web
 UI with a scripted headless browser (Playwright): submitting a run, defining a sweep, and opening the result,
 sweep and system pages.
+
+== Debugging
+
+Every component writes structured JSON logs, and each line carries the job, sweep and worker IDs, so one
+job can be followed from the API request through the worker to the commit with `make logs` and a
+filter. The RabbitMQ management UI (port 15672) shows queue depth, unacknowledged and dead-lettered
+messages; `bskcloud-admin dlq` prints dead-lettered jobs without removing them; `redis-cli` and `psql`
+show live status and the database rows. The attempts endpoint (`GET /sweeps/{id}/attempts`) summarizes
+every attempt of a sweep, which made the exactly-once invariants checkable instead of a matter of reading
+logs. Because every job stores its scenario and seed, a failed run can be re-run alone with identical
+inputs.
+
+The experiments themselves found several bugs. Fault injection showed that attempts of killed workers
+stayed `running` forever (now closed as `lost` when the job is redelivered, with a unit test), and that
+workers exit instead of reconnecting when the broker restarts (@sec-faults). A forked child that hung on its
+first Parquet write led to the fork-server design (@sec-learned). Timing each stage of a run showed that
+output writing, not Basilisk, dominated, and led to preloading pandas and warming matplotlib in the fork
+server. Walking through the UI with the scripted browser found a sweep page that stopped refreshing, and
+reviewing its charts found a system page that put two scales on one axis; both were fixed.
 
 = Evaluation <sec-eval>
 
@@ -701,6 +811,28 @@ service name the workers upload to.
   went up to 8 workers.
 - SeaweedFS replaced MinIO as the S3-compatible store, because no MinIO image could be pulled.
 - A `diagnostic` template, a Python client, a CLI and an admin CLI were added.
+
+== Capabilities and bottlenecks
+
+On the 4-vCPU test machine the service completes about 3.6 attitude runs per second with four workers,
+runs a 200-run Monte Carlo sweep in 55 s, and answers status polls in 4–5 ms (median) while it does so.
+Sweeps are limited per user (runs per sweep, active jobs, submissions per minute), and every run is
+limited in simulated duration, integration steps and wall-clock time.
+
+The measured bottlenecks, in order of their effect:
+
++ *CPU cores for workers.* Throughput stops growing at one worker per core; eight workers on four cores
+  were 7 % slower than four (@sec-scaling).
++ *Per-run overhead.* For a 0.7 s simulation the service adds about 0.35 s: a fresh process, writing outputs
+  in it, upload and commit (@sec-overhead). Output writing is the largest single cost, larger than Basilisk.
++ *Sharing the host.* The API, databases and load generator took 10 % of the sweep's throughput when 50
+  users were polling (@sec-api).
++ *Queue wait for large sweeps.* A sweep submitted at once waits for free workers: a median of 27 s with
+  four workers for 200 runs. Single runs are published at a higher priority, so they are not stuck behind it.
+
+Beyond the scale tested here, the next limits would be the single RabbitMQ, Redis and PostgreSQL
+instances, which every job touches several times. At the measured rate of a few jobs per second they are
+far from busy, but they were not stress-tested.
 
 == Limitations and future work
 
